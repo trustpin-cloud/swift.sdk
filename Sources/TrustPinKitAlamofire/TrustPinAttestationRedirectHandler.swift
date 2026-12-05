@@ -18,7 +18,7 @@ import TrustPinKit
 /// ```
 ///
 /// Built exclusively on public SDK API
-/// (``TrustPinKit/TrustPin/redirectedRequest(_:)``).
+/// (`TrustPin.redirectedRequest(_:)`).
 public struct TrustPinAttestationRedirectHandler: RedirectHandler {
 
     private let instance: TrustPin
@@ -26,7 +26,7 @@ public struct TrustPinAttestationRedirectHandler: RedirectHandler {
     /// Creates a redirect handler bound to a TrustPin instance.
     ///
     /// - Parameter instance: The instance whose attestation provider supplies
-    ///   the headers. Defaults to ``TrustPinKit/TrustPin/default``.
+    ///   the headers. Defaults to `TrustPin.default`.
     public init(instance: TrustPin = .default) {
         self.instance = instance
     }

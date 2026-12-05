@@ -1,6 +1,6 @@
 Pod::Spec.new do |spec|
   spec.name         = "TrustPinKit"
-  spec.version      = "7.1.0"
+  spec.version      = "8.0.0"
   spec.summary      = "TrustPin iOS SDK for certificate pinning and security"
   spec.description  = <<-DESC
                     TrustPin provides advanced certificate pinning and network security
@@ -21,8 +21,8 @@ Pod::Spec.new do |spec|
   # :sha256 makes CocoaPods verify the downloaded archive against the
   # fingerprint baked in at release time — a tampered or corrupted
   # download fails `pod install` instead of shipping.
-  spec.source       = { :http => "https://github.com/trustpin-cloud/swift.sdk/releases/download/7.1.0/TrustPinKit-7.1.0.xcframework.zip",
-                        :sha256 => "42fc973f6adf65da960cdd84147cc26b78ef18cead4cade4e8ff25798df1e2da" }
+  spec.source       = { :http => "https://github.com/trustpin-cloud/swift.sdk/releases/download/8.0.0/TrustPinKit-8.0.0.xcframework.zip",
+                        :sha256 => "4bf1546191dbbc58931f7898ca0ee1fb754c6407ab95faa8b008e95cf41c5af0" }
   spec.vendored_frameworks = "TrustPinKit.xcframework"
 
   # System frameworks linked by the SDK.

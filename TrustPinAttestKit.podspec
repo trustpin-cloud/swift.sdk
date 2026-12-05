@@ -1,6 +1,6 @@
 Pod::Spec.new do |spec|
   spec.name         = "TrustPinAttestKit"
-  spec.version      = "7.1.0"
+  spec.version      = "8.0.0"
   spec.summary      = "TrustPin app attestation for Apple platforms (App Attest)"
   spec.description  = <<-DESC
                     TrustPinAttestKit proves to your backend that requests come from
@@ -19,12 +19,12 @@ Pod::Spec.new do |spec|
   spec.tvos.deployment_target = "15.0"
   spec.visionos.deployment_target = "2.0"
 
-  spec.source       = { :http => "https://github.com/trustpin-cloud/swift.sdk/releases/download/7.1.0/TrustPinAttestKit-7.1.0.xcframework.zip",
-                        :sha256 => "e3251a90413c533388155c31ac5531a6ce2ac686120197aab6f14ab9bbacb1a9" }
+  spec.source       = { :http => "https://github.com/trustpin-cloud/swift.sdk/releases/download/8.0.0/TrustPinAttestKit-8.0.0.xcframework.zip",
+                        :sha256 => "b911a8fc064067dc1f98e82a2ed1696adeafa0be0717cfb4ad22a4bdd93fbb71" }
   spec.vendored_frameworks = "TrustPinAttestKit.xcframework"
 
   # The two binaries always ship at the same version (spec 008).
-  spec.dependency "TrustPinKit", "= 7.1.0"
+  spec.dependency "TrustPinKit", "= 8.0.0"
 
   # System frameworks linked by the framework.
   spec.frameworks    = "Foundation", "Security", "CryptoKit", "DeviceCheck"

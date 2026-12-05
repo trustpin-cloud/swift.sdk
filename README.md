@@ -15,7 +15,9 @@
 - ✅ **Integration choices** — `URLSessionDelegate`, system-wide `URLProtocol`, Alamofire adapter, or static helpers
 - ✅ **Intelligent caching** — a transient network hiccup never strands the app
 - ✅ **Configurable, pluggable logging** — verbosity levels plus a custom log sink hook
-- ✅ **Validation telemetry** — observe pin-validation verdicts for security monitoring
+- ✅ **Validation telemetry** — observe pin-validation verdicts, and how each verification was decided, for security monitoring
+- ✅ **System trust first** — every verification checks that the system trusts the server and that its certificate is valid for the host before it checks the pins
+- ✅ **Configuration-change events** — learn when the pinning configuration in use changes
 - ✅ **Attestation headers hook** — a registered provider's headers ride along on HTTPS requests through the URLProtocol and Alamofire integrations
 - ✅ **App attestation** — `TrustPinAttestKit` proves app and device provenance with App Attest and adds the token to your requests; assertions for sensitive operations and events for your metrics
 - ✅ **Cross-platform** — iOS, macOS, watchOS, tvOS, Mac Catalyst, visionOS
@@ -33,10 +35,13 @@
 - [Usage Examples](#-usage-examples)
 - [App attestation (TrustPinAttestKit)](#-app-attestation-trustpinattestkit)
 - [Pinning Modes](#-pinning-modes)
+- [Certificate authority policies](#-certificate-authority-policies)
 - [Error Handling](#-error-handling)
 - [Logging](#-logging)
 - [Monitoring Pin Validation](#-monitoring-pin-validation)
 - [Best Practices](#-best-practices)
+- [Limits](#-limits)
+- [Migrating to 8.0.0](#-migrating-to-800)
 - [API Reference](#-api-reference)
 - [Troubleshooting](#-troubleshooting)
 - [Documentation, License & Support](#-documentation)
@@ -68,7 +73,7 @@ In Xcode: **File → Add Package Dependencies**, then enter:
 https://github.com/trustpin-cloud/swift.sdk
 ```
 
-Select version `7.1.0` or later.
+Select version `8.0.0` or later.
 
 The package vends three products:
 
@@ -82,7 +87,7 @@ The package vends three products:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/trustpin-cloud/swift.sdk", from: "7.1.0")
+    .package(url: "https://github.com/trustpin-cloud/swift.sdk", from: "8.0.0")
 ],
 targets: [
     .target(
@@ -249,9 +254,27 @@ Or, with `TrustPin-Info.plist`, add `EmbeddedConfigurationFile` with the resourc
 | Approach | Best for | Coverage |
 |----------|----------|----------|
 | **URLSessionDelegate** (recommended) | Most apps; precise control | Specific `URLSession` instances |
-| **System-wide URLProtocol** | Third-party library protection, legacy code | All `URLSession` requests |
+| **System-wide URLProtocol** | Third-party library protection, legacy code | HTTPS data, upload and download tasks (not WebSockets) |
 | **Alamofire adapter** | Apps networking through Alamofire | Specific Alamofire `Session` instances |
 | **Static helpers** | Explicit per-request pinning | Individual requests |
+| **Manual verification** | Your own server-trust challenge handler, a certificate chain you hold, or a check of a server by connecting to it | One trust object, chain or connection per call |
+
+These are the supported clients: the URLSession delegate (`TrustPin.makeURLSessionDelegate()`),
+the forwarding delegate (`TrustPin.makeURLSessionDelegate(forwardingTo:)`),
+`TrustPinURLProtocol` and its static helpers, the Alamofire adapter
+(`TrustPinServerTrustEvaluating`), and the manual methods
+`verify(domain:serverTrust:)`, `validateCertificateChain(domain:certificateChain:)` and,
+on iOS, iPadOS and macOS, `validateConnection(host:port:)`.
+
+Every integration has the same limits when the pinning configuration changes:
+
+- A connection that is already open, in use or idle, can carry further requests after the pinning configuration changes.
+- A WebSocket or another long-lived connection is checked when it is opened and is not ended when the pinning configuration changes.
+- A request that was already sent is not recalled.
+
+To close idle connections yourself, register a configuration-change listener
+(`TrustPin.addConfigurationChangeListener(_:)`) and invalidate the sessions that talk
+to the listed domains.
 
 ### URLSessionDelegate (default & recommended)
 - Precise control — only specific `URLSession` instances are pinned
@@ -269,10 +292,13 @@ Or, with `TrustPin-Info.plist`, add `EmbeddedConfigurationFile` with the resourc
   TLS handshake and are never pin-validated
 
 ### System-wide URLProtocol
-- Automatically secures every `URLSession` request, including `URLSession.shared`
+- Pins HTTPS requests without a delegate, including those of `URLSession.shared`
 - Protects third-party libraries layered over `URLSession`
 - Adds the headers a registered attestation provider supplies (default instance)
-- ⚠️ Affects every `URLSession` instance in the app
+- ⚠️ Applies app-wide, not to selected sessions only
+- The URL protocol integration covers HTTPS data, upload and download tasks, not
+  WebSocket tasks. For WebSockets, use `TrustPin.makeURLSessionDelegate()` or the
+  Alamofire adapter.
 
 ### Static helpers
 - Explicit per-request intent; clear migration path from legacy `URLSession` code
@@ -303,6 +329,15 @@ final class NetworkManager {
 }
 ```
 
+A delegate set on an individual task, through `URLSessionTask.delegate` or the
+`delegate` argument of `data(for:delegate:)` and the other asynchronous methods,
+receives authentication challenges before this delegate when it implements
+`urlSession(_:task:didReceive:completionHandler:)`. A connection whose server-trust
+challenge such a delegate answers is not pinned. Do not answer authentication
+challenges in a task delegate; where one must, verify server-trust challenges there
+with `verify(domain:serverTrust:)` and answer with the trust object only
+when the call returns.
+
 ### Alamofire
 
 ```swift
@@ -319,6 +354,10 @@ let session = Session(serverTrustManager: ServerTrustManager(evaluators: [
 let pinned = TrustPinServerTrustEvaluating(instance: try TrustPin.instance(id: "payments"),
                                            timeout: 15)
 ```
+
+With the Alamofire adapter, as with the other integrations, a configuration change
+applies to new connections; connections that are already open may continue to carry
+requests.
 
 The evaluator blocks Alamofire's session delegate queue while verification
 runs (bounded by `timeout`). The first handshake after launch may include the
@@ -357,8 +396,8 @@ let (data, _) = try await URLSession.shared.data(from: url)
 ### Attestation headers
 
 When an attestation provider is registered on the default instance, the
-URLProtocol adds the headers it supplies to every HTTPS request before
-sending it. The TrustPinAttestKit framework registers itself when it is set up;
+URLProtocol adds the headers it supplies to each HTTPS request it handles
+before sending it. The TrustPinAttestKit framework registers itself when it is set up;
 you can also register your own provider:
 
 ```swift
@@ -411,25 +450,75 @@ task.resume()
 let session = URLSession.trustPinSession(configuration: .ephemeral)
 ```
 
-### Manual certificate verification
+### Manual verification
+
+From your own server-trust challenge handler, verify the trust object of the
+connection being authenticated. The call checks that the server is trusted by the
+system, that its certificate is valid for the domain and that it satisfies the
+pinning policy of the domain. The trust object's anchors decide platform trust.
+The call evaluates
+the trust object at the current time with the policies already set on it and a
+hostname policy for the domain added: every policy set on the trust object must
+pass as well. Trust exceptions or an evaluation date set on it are not used. The call may
+change the evaluation policies, trust exceptions and evaluation date of the
+trust object; do not use it while the call runs or after it times out.
 
 ```swift
 import TrustPinKit
 
-let pem = """
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...
------END CERTIFICATE-----
-"""
-
-do {
-    try await TrustPin.verify(domain: "api.example.com", certificate: pem)
-} catch TrustPinErrors.pinsMismatch {
-    // Possible MITM — do not retry.
-} catch TrustPinErrors.domainNotRegistered {
-    // Strict mode only.
+func urlSession(
+    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge
+) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+    guard let trust = challenge.protectionSpace.serverTrust else {
+        return (.performDefaultHandling, nil)
+    }
+    do {
+        try await TrustPin.verify(domain: challenge.protectionSpace.host, serverTrust: trust)
+        return (.useCredential, URLCredential(trust: trust))
+    } catch {
+        return (.cancelAuthenticationChallenge, nil)
+    }
 }
 ```
+
+To check a certificate chain you hold, leaf first, use `validateCertificateChain`.
+It validates the chain against the system's trust settings and the pinning policy,
+offline: a certificate the chain does not contain is not fetched, so a chain without
+its intermediate certificates is refused.
+This does not authenticate a live connection: it does not prove that a peer holds
+the private key of the certificate.
+
+```swift
+let outcome = try await TrustPin.validateCertificateChain(
+    domain: "api.example.com",
+    certificateChain: pemBundle   // or [SecCertificate], leaf first
+)
+```
+
+To check a server by connecting to it, use `validateConnection(host:port:)`. It opens
+a TLS connection to the host and port, checks that the server is trusted by the system,
+that its certificate is valid for the host and that it satisfies the pinning policy of
+the domain, then closes the connection without sending a request. This validates the connection made by this call only. It does not validate any other
+connection your app opens.
+
+```swift
+let outcome = try await TrustPin.validateConnection(host: "api.example.com")
+// or: validateConnection(host: "api.example.com", port: 8443, timeout: 15)
+```
+
+The connection is made the way the system is configured to connect. When a proxy is
+set in the system settings, the check goes through it.
+
+This method is offered on iOS, iPadOS and macOS, Mac Catalyst and iPhone and iPad apps
+on Apple Vision Pro included. It is not offered on tvOS, watchOS or in native visionOS
+apps. Pinning of the connections your app makes is the same on every platform.
+
+When no connection can be made to the host, the call throws `invalidServerCert`.
+
+Pass hostnames in ASCII form: an internationalized name is passed in its `xn--`
+form, and a URL, a port, a path or user information is not accepted. Every manual
+method returns how the verification was decided (`TrustPinVerificationOutcome`);
+the result may be ignored.
 
 ---
 
@@ -482,7 +571,7 @@ TrustPinAttest.prefetch()                       // so the first request does not
   let request = await TrustPinAttest.addingAttestation(to: URLRequest(url: url))
   ```
 
-- **Other clients** (gRPC, WebSockets): `try await TrustPinAttest.getToken()`.
+- **Any other client**: read the token with `try await TrustPinAttest.getToken()` and send it as the `TrustPin-Attestation` header.
 
 The SDK never blocks or fails your requests. When no token is available the
 request is sent without the header and your backend decides how to treat it.
@@ -518,7 +607,7 @@ so the next request attests a new one.
 
 ### Verifier compatibility
 
-TrustPinAttestKit 7.1.0 requires an attestation verifier at contract version 2
+Each of TrustPinAttestKit 7.1.0 and 8.0.0 requires an attestation verifier at contract version 2
 or later: verifier 1.0.0 or later. With an older verifier the state is
 `failed(.verifierIncompatible, …)` and no header is sent.
 
@@ -575,6 +664,56 @@ state is `failed(.unsupportedDevice, …)` and no header is sent.
 | **`.strict`** | Throws `TrustPinErrors.domainNotRegistered` for unregistered domains. Recommended for production. |
 | **`.permissive`** | Allows unregistered domains to bypass pinning. For development / dynamic endpoints. |
 
+In both modes a connection is refused, before any pin is checked, when the server is not
+trusted by the system or its certificate does not list the host among its alternative
+names (`platformTrustFailed`), when the host is not a valid hostname in ASCII form, and
+when the pinning configuration lists the host's domain twice
+(`configurationValidationFailed`). The mode decides only what happens to a host your
+project does not register.
+
+A registered domain also covers the hosts one label below it: with `example.com`
+registered, `api.example.com` is checked against the pins of `example.com` in both
+modes, whatever certificate its server presents, unless `api.example.com` is
+registered itself.
+
+---
+
+## 🏛 Certificate authority policies
+
+Configurations may carry certificate authority policies. Matching is enabled per platform where it is supported; where it is not, a certificate authority policy never authorizes a connection and the outcome reports it.
+
+A certificate authority policy names, for a domain, the certificate authority whose
+certificates it accepts: either the authority that signed the server's certificate
+(`issuer`) or the root certificate the system's trust evaluation ended at (`root`).
+
+In 8.0.0:
+
+| Where the app runs | Certificate authority policies |
+|--------------------|--------------------------------|
+| iOS and iPadOS 17.5 and later, iPhone and iPad apps on Apple Vision Pro included | Applied |
+| Native macOS apps on macOS 27 and later | Applied |
+| Earlier iOS, iPadOS and macOS versions, Mac Catalyst apps, iPhone and iPad apps on a Mac, tvOS, watchOS, native visionOS apps | Not applied: only the leaf pins of a domain apply |
+
+Where matching is enabled:
+
+- Leaf pins are checked first. A certificate authority policy decides only when no leaf
+  pin of the domain matched.
+- An authorization applies only to the domain it was approved for, only until it
+  expires, and only from a configuration the SDK downloaded for this project. An
+  embedded configuration never grants one.
+- A connection is always checked against the system's trust settings and the hostname
+  first; a policy never makes a server the system does not trust acceptable.
+- On a platform where the SDK cannot identify the certificate authority of a connection reliably, a certificate authority policy does not match and the leaf pins of the domain apply. The outcome reports this.
+
+Every platform:
+
+- Every verification reports how it was decided (`TrustPinVerificationOutcome`): whether
+  it was accepted, which kind of pin matched (`TrustPinMatchedPin`) and whether the
+  domain's certificate authority policy matched or why it could not
+  (`TrustPinCACoverage`). The manual methods return it, and
+  `TrustPinValidationListener.onValidationOutcome(instanceId:domain:outcome:)` receives
+  it. Reading the outcome never changes a decision.
+
 ---
 
 ## 📊 Error Handling
@@ -583,7 +722,10 @@ Switch on `TrustPinErrors` to drive your response policy:
 
 ```swift
 do {
-    try await TrustPin.verify(domain: "api.example.com", certificate: pem)
+    try await TrustPin.verify(domain: "api.example.com", serverTrust: trust)
+} catch TrustPinErrors.platformTrustFailed {
+    // The server is not trusted by the system, or not valid for the domain.
+    handleUntrustedServer()
 } catch TrustPinErrors.domainNotRegistered {
     // Strict mode only: domain is not in your pinning configuration.
     handleUnregisteredDomain()
@@ -606,6 +748,15 @@ do {
     handleIntegrityFailure()
 }
 ```
+
+| Error | Meaning |
+|-------|---------|
+| `platformTrustFailed` | New in 8.0.0. The server's certificate chain is not trusted by the system, or is not valid for the domain. Refused in every pinning mode and reported to the validation listener. Not a pin verdict |
+| `invalidServerCert` | The server certificate is missing, malformed, or could not be parsed. Also thrown when the domain or host passed to a verification method is not a valid hostname, when `validateConnection` cannot connect to the host, when a chain passed to `validateCertificateChain` is empty, malformed or longer than the SDK accepts, and when the domain has no leaf pin and the certificate its certificate authority policy needs was not available for the connection |
+| `configIntegrityFailed` | No acceptable configuration is available, for example one published for another project. Later calls fail the same way until an acceptable configuration is served. On macOS, also thrown by setup when the app lacks the application-identifier entitlement |
+
+Like every TrustPin enum, `TrustPinErrors` may gain cases: keep an `@unknown default`
+branch in a `switch`.
 
 ---
 
@@ -649,13 +800,21 @@ reporting suspected MITM attempts to your backend — install a global
 final class SecurityMonitor: TrustPinValidationListener {
     func onValidationFailure(instanceId: String, domain: String,
                              error: TrustPinErrors, presentedCertificate: Data) {
-        // Fires only for definitive verdicts: .pinsMismatch, .allPinsExpired,
-        // .domainNotRegistered. `presentedCertificate` is the DER-encoded leaf
-        // as received from the network — treat it as untrusted input.
+        // Fires for definitive verdicts: .pinsMismatch, .allPinsExpired,
+        // .domainNotRegistered, and for .platformTrustFailed (the server is not
+        // trusted by the system or not valid for the domain; not a pin verdict).
+        // `presentedCertificate` is the DER-encoded leaf as received from the
+        // network — treat it as untrusted input.
     }
 
     func onValidationSuccess(instanceId: String, domain: String) {
         // Optional — default implementation does nothing.
+    }
+
+    func onValidationOutcome(instanceId: String, domain: String,
+                             outcome: TrustPinVerificationOutcome) {
+        // Optional — called after every verification, accepted or rejected,
+        // in addition to the two methods above.
     }
 }
 
@@ -665,7 +824,8 @@ TrustPin.setValidationListener(SecurityMonitor())   // pass nil to detach
 The listener is **observe-only**: it is invoked strictly after the verdict is
 decided and cannot veto, approve, or alter a connection. Transient conditions
 (configuration fetch failures, timeouts) and permissive-mode connections to
-unregistered domains produce no callbacks. Like log sinks, listeners are
+unregistered domains produce no success or failure callback;
+`onValidationOutcome` reports them too. Like log sinks, listeners are
 called synchronously from TLS-handshake paths — keep them non-blocking and
 never call back into TrustPin.
 
@@ -689,6 +849,124 @@ never call back into TrustPin.
 
 ---
 
+## ⚖️ Limits
+
+What your app can and cannot rely on:
+
+- Setup fails when the device clock is set earlier than the time the embedded configuration was signed. Correct the device clock.
+- Expiry dates are evaluated with the device clock. On a device whose clock is wrong, a pin or an authorization can count as valid for longer or shorter than intended.
+- Protection against an older configuration does not survive removal of the app or of its data.
+- A pin or an authorization that was removed stops being accepted once the app has received the newer configuration. Until then the previous configuration can stay in use. Connections that are already open are not closed.
+- On a platform where the SDK cannot identify the certificate authority of a connection reliably, a certificate authority policy does not match and the leaf pins of the domain apply. The outcome reports this.
+- Pass hostnames in ASCII form. An internationalized name is passed in its `xn--` form.
+- A server certificate must list the host among its alternative names. A certificate that names the host only in its common name is rejected.
+- The pinning configuration has a maximum size. A larger configuration is not accepted, and the configuration already in use stays in use. TrustPin's publishing tools warn before such a configuration is published.
+- A connection that is already open, in use or idle, can carry further requests after the pinning configuration changes.
+- A WebSocket or another long-lived connection is checked when it is opened and is not ended when the pinning configuration changes.
+- A request that was already sent is not recalled.
+- Pinning does not protect against code that already runs inside your app or that can change your app's data on the device.
+
+---
+
+## 🔁 Migrating to 8.0.0
+
+8.0.0 is a major release. Each change below says who is affected and what to do.
+
+**Removed methods**
+
+- `verify(domain:certificate:)` and `verify(domain:certificate:timeout:)` are removed,
+  instance and static. A single certificate cannot show that the system trusts the
+  server. From your own server-trust challenge handler, call
+  `verify(domain:serverTrust:)` with the trust object of the connection; for a chain
+  you hold, leaf first, call `validateCertificateChain(domain:certificateChain:)`
+  (see [Manual verification](#manual-verification)).
+- `fetchCertificate(host:port:)` and `fetchCertificate(host:port:timeout:)` are removed,
+  instance and static, and no method returns a server's certificate. To check a server,
+  call `validateConnection(host:port:)` (iOS, iPadOS and macOS, Mac Catalyst included):
+  it connects, checks the server against the system and the pinning policy, and closes
+  the connection without sending a request. When no connection can be made to the host,
+  it throws `invalidServerCert`, where `fetchCertificate` passed the system's own error
+  through. On tvOS, watchOS and in native visionOS apps, authenticate a connection to
+  the server with a pinned session, or verify the trust object in your own server-trust
+  challenge handler with `verify(domain:serverTrust:)`; cancel the challenge if you do
+  not want the request to be sent.
+
+**Verification**
+
+- Manual verification now checks that the server is trusted by the system and that its
+  certificate is valid for the domain before the pins, as connections always did. A
+  certificate the system does not trust, a test certificate authority included, now
+  fails with `platformTrustFailed`.
+- `TrustPinErrors` has a new case, `platformTrustFailed`. A `switch` over
+  `TrustPinErrors` handles it; keep an `@unknown default` branch for later additions.
+- `platformTrustFailed` is also reported to `TrustPinValidationListener.onValidationFailure`
+  for a connection refused on the handshake. A listener that treats every reported
+  failure as a pin mismatch checks the error first.
+- A server certificate must list the host among its alternative names. A certificate
+  that names the host only in its common name is rejected with `platformTrustFailed`, in
+  every pinning mode.
+- The `domain` argument of a verification method is a bare hostname, written in ASCII
+  form, or an IP address. A URL, a port, a path or user information is no longer
+  accepted, and nothing is removed to make it fit: such a call throws
+  `invalidServerCert` in every pinning mode. Pass the host.
+- Hostnames are no longer converted from Unicode. Pass the `xn--` form of an
+  internationalized name; a name written in Unicode is rejected in every pinning mode.
+- The Alamofire adapter reports a server the system does not trust with
+  `platformTrustFailed` instead of `invalidServerCert`.
+- `TrustPinAttestKit`: `attestedHosts` (and `AttestedHosts` in `TrustPin-Info.plist`)
+  are written in ASCII form, an internationalized name in its `xn--` form. A host
+  written in Unicode makes setup fail with `invalidConfiguration`, and a request whose
+  host is written in Unicode is not attested.
+
+**Configuration**
+
+- A configuration is bound to its project: a configuration published for another
+  project is refused with `configIntegrityFailed`. Check that the organization, the
+  project and the public key in your app's configuration belong to the same project.
+- A domain listed twice in the pinning configuration fails verification for that domain
+  in every pinning mode, with `configurationValidationFailed`. Remove the duplicate entry
+  in your project.
+- An embedded configuration must be a copy of a configuration that was published for
+  the project. A download older than the embedded configuration, or of the same version
+  with other content, is refused; an embedded configuration newer than anything
+  published makes every download refused until a newer version is published.
+- Configurations are read more strictly. A configuration published with current TrustPin
+  tools meets every rule; publish again with current tools if setup or verification
+  reports `configurationValidationFailed` for a configuration signed with an older tool.
+- When one download location returns a configuration the SDK does not accept, the SDK
+  no longer stops: it keeps looking for an acceptable configuration. No action is
+  needed. `configIntegrityFailed` is thrown when no acceptable configuration is
+  available, and later calls fail the same way until an acceptable configuration is
+  served.
+
+**Platforms**
+
+- On macOS — including Mac Catalyst apps and iOS apps running on a Mac — the app must be signed with the application-identifier entitlement for its own App ID; an app with a legacy App ID prefix lists `$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)` first. Without it, setup fails with `configIntegrityFailed`. Developer ID apps can have the entitlement through a provisioning
+  profile.
+- The URL protocol integration covers HTTPS data, upload and download tasks, not
+  WebSocket tasks. For WebSockets, use `TrustPin.makeURLSessionDelegate()` or the
+  Alamofire adapter.
+
+**Custom configuration URL**
+
+- Operators who serve the pinning configuration from a custom configuration URL (`configurationURL`):
+  serve the exact signed file. A download with whitespace before or after the
+  configuration, or with a byte order mark, is not accepted.
+
+**Additions that need no change**
+
+- `verify(domain:serverTrust:)` and `validateCertificateChain(domain:certificateChain:)`
+  return how the verification was decided (`TrustPinVerificationOutcome`); the result
+  may be ignored.
+- `TrustPinValidationListener.onValidationOutcome(instanceId:domain:outcome:)` has an
+  empty default implementation: a listener written for 7.x compiles unchanged.
+- `addConfigurationChangeListener(_:)` reports changes of the pinning configuration in
+  use.
+- Configurations may carry certificate authority policies; matching is enabled per
+  platform where it is supported (see [Certificate authority policies](#-certificate-authority-policies)).
+
+---
+
 ## 📚 API Reference
 
 ### Core types
@@ -701,6 +979,8 @@ never call back into TrustPin.
 - **`TrustPinLogLevel`** — logging verbosity (`.none`, `.error`, `.info`, `.debug`)
 - **`TrustPinLogSink`** / **`TrustPinClosureLogSink`** — pluggable log transport (see [Logging](#-logging))
 - **`TrustPinValidationListener`** — observe-only validation telemetry hook (see [Monitoring Pin Validation](#-monitoring-pin-validation))
+- **`TrustPinVerificationOutcome`**, **`TrustPinMatchedPin`**, **`TrustPinCACoverage`** — how a verification was decided (see [Certificate authority policies](#-certificate-authority-policies))
+- **`TrustPinConfigurationChange`**, **`TrustPinConfigurationChangeListener`**, **`TrustPinListenerRegistration`** — configuration-change events
 - **`TrustPinServerTrustEvaluating`** *(TrustPinKitAlamofire)* — Alamofire `ServerTrustEvaluating` adapter
 
 ### Methods
@@ -741,20 +1021,43 @@ static var isConfigurationLoaded: Bool { get async }
 
 // ── Verification ──────────────────────────────────────────────────────────
 
-// `timeout` is in seconds, default 30, clamped to [10, 120].
-func verify(domain: String, certificate: String,
-            timeout: TimeInterval = 30) async throws
-static func verify(domain: String, certificate: String,
-                   timeout: TimeInterval = 30) async throws
+// `timeout` is in seconds, default 30, clamped to [10, 120]. Each method
+// returns the outcome; the result may be ignored.
+@discardableResult
+func verify(domain: String, serverTrust: SecTrust,
+            timeout: TimeInterval = 30) async throws -> TrustPinVerificationOutcome
+@discardableResult
+static func verify(domain: String, serverTrust: SecTrust,
+                   timeout: TimeInterval = 30) async throws -> TrustPinVerificationOutcome
 
-// ── Certificate fetch ─────────────────────────────────────────────────────
+// Offline: does not authenticate a live connection. The chain is leaf first,
+// as [SecCertificate] or as a PEM bundle (String).
+@discardableResult
+func validateCertificateChain(domain: String, certificateChain: [SecCertificate],
+                              timeout: TimeInterval = 30) async throws -> TrustPinVerificationOutcome
+@discardableResult
+static func validateCertificateChain(domain: String, certificateChain: [SecCertificate],
+                                     timeout: TimeInterval = 30) async throws -> TrustPinVerificationOutcome
 
-// Returns the server's leaf certificate as PEM. Does NOT pin-verify —
-// use verify() afterwards.
-func fetchCertificate(host: String, port: Int = 443,
-                      timeout: TimeInterval = 30) async throws -> String
-static func fetchCertificate(host: String, port: Int = 443,
-                             timeout: TimeInterval = 30) async throws -> String
+// iOS, iPadOS and macOS (Mac Catalyst included); not on tvOS, watchOS or native
+// visionOS. Connects to the host, checks the server, closes without sending a
+// request; validates this connection only. `port` defaults to 443.
+@discardableResult
+func validateConnection(host: String, port: Int = 443,
+                        timeout: TimeInterval = 30) async throws -> TrustPinVerificationOutcome
+@discardableResult
+static func validateConnection(host: String, port: Int = 443,
+                               timeout: TimeInterval = 30) async throws -> TrustPinVerificationOutcome
+
+// ── Configuration changes ─────────────────────────────────────────────────
+
+// Called after the pinning configuration in use changes; cancel() stops it.
+@discardableResult
+func addConfigurationChangeListener(
+    _ listener: any TrustPinConfigurationChangeListener) -> TrustPinListenerRegistration
+@discardableResult
+static func addConfigurationChangeListener(
+    _ listener: any TrustPinConfigurationChangeListener) -> TrustPinListenerRegistration
 
 // ── URLSession integration ────────────────────────────────────────────────
 
@@ -883,10 +1186,17 @@ URLSession.trustPinSession(configuration: URLSessionConfiguration = .default,
 - Check for stray whitespace or newlines in credentials.
 - Ensure the public key is properly base64-encoded.
 - Avoid concurrent setup calls — only one `TrustPin.setup()` per app lifecycle.
+- With an embedded configuration: check the device clock (see [Limits](#-limits)).
+
+### Setup fails with `configIntegrityFailed` on macOS
+- Sign the app with the application-identifier entitlement for its own App ID (a provisioning profile; Developer ID
+  apps can have one). See [Migrating to 8.0.0](#-migrating-to-800).
 
 ### Certificate verification fails
 - Confirm the domain is registered in the TrustPin dashboard.
-- Check the certificate format (must be PEM-encoded).
+- Pass a hostname in ASCII form, not a URL.
+- `platformTrustFailed`: the server is not trusted by the system, or its
+  certificate does not list the host among its alternative names.
 - Verify pins haven't expired.
 - Test with `.permissive` mode first.
 
@@ -899,6 +1209,7 @@ URLSession.trustPinSession(configuration: URLSessionConfiguration = .default,
 - Ensure `autoRegisterURLProtocol: true` was used during setup (or call `registerURLProtocol()` explicitly).
 - Test with HTTPS URLs — HTTP is ignored.
 - Confirm `URLProtocol` hasn't been unregistered elsewhere.
+- WebSocket tasks are not covered by the URL protocol; pin them with the URLSession delegate or the Alamofire adapter.
 
 ### Attestation header missing (requests answered 401 by your backend)
 - Read `TrustPinAttest.state`, or set `TrustPinAttest.set(logLevel: .debug)` and look at the log.
@@ -920,7 +1231,7 @@ URLSession.trustPinSession(configuration: URLSessionConfiguration = .default,
 
 ## 📖 Documentation
 
-- **API documentation**: [TrustPinKit](https://docs.trustpin.cloud/sdk/swift) · [TrustPinAttestKit](https://docs.trustpin.cloud/sdk/swift)
+- **API documentation**: [TrustPinKit](https://docs.trustpin.cloud/sdk/swift) · [TrustPinAttestKit](https://docs.trustpin.cloud/attestation/sdk/swift)
 - **Dashboard**: [TrustPin Cloud Console](https://app.trustpin.cloud)
 - **Support**: [Contact TrustPin](https://trustpin.cloud/)
 

@@ -19,7 +19,7 @@ final class AppContainer: ObservableObject {
         let attestationLogRepository: LogRepository = InMemoryLogRepository()
         let configurationRepository: PinningRepository = TrustPinConfigurationRepository()
         let networkRepository: PinnedNetworkRepository = TrustPinNetworkRepository()
-        let certificateRepository: CertificateRepository = TrustPinCertificateRepository()
+        let validationRepository: ConnectionValidationRepository = TrustPinConnectionValidationRepository()
 
         let configurePinning = ConfigurePinningUseCase(
             pinningRepository: configurationRepository,
@@ -33,8 +33,8 @@ final class AppContainer: ObservableObject {
             networkRepository: networkRepository,
             logRepository: logRepository
         )
-        let fetchCertificate = FetchCertificateUseCase(
-            certificateRepository: certificateRepository,
+        let validateConnection = ValidateConnectionUseCase(
+            validationRepository: validationRepository,
             logRepository: logRepository
         )
         let clearLogs = ClearLogsUseCase(logRepository: logRepository)
@@ -77,7 +77,7 @@ final class AppContainer: ObservableObject {
         )
         self.connectionTestingViewModel = ConnectionTestingViewModel(
             testConnection: testConnection,
-            fetchCertificate: fetchCertificate,
+            validateConnection: validateConnection,
             clearLogs: clearLogs,
             logRepository: logRepository,
             session: session

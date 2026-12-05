@@ -6,9 +6,11 @@ final class ConnectionTestingViewModel: ObservableObject {
     @Published var testURL: String
     @Published private(set) var isTesting = false
     @Published private(set) var statusMessage = "TrustPin not configured"
+    /// One line with the outcome of the last connection validation.
+    @Published private(set) var validationOutcome: String?
 
     private let testConnection: TestPinnedConnectionUseCase
-    private let fetchCertificate: FetchCertificateUseCase
+    private let validateConnection: ValidateConnectionUseCase
     private let clearLogs: ClearLogsUseCase
     private let logRepository: LogRepository
     private let session: PinningSession
@@ -16,7 +18,7 @@ final class ConnectionTestingViewModel: ObservableObject {
 
     init(
         testConnection: TestPinnedConnectionUseCase,
-        fetchCertificate: FetchCertificateUseCase,
+        validateConnection: ValidateConnectionUseCase,
         clearLogs: ClearLogsUseCase,
         logRepository: LogRepository,
         session: PinningSession,
@@ -25,7 +27,7 @@ final class ConnectionTestingViewModel: ObservableObject {
         initialTestURL: String = "" // trustpin:sample-credential
     ) {
         self.testConnection = testConnection
-        self.fetchCertificate = fetchCertificate
+        self.validateConnection = validateConnection
         self.clearLogs = clearLogs
         self.logRepository = logRepository
         self.session = session
@@ -44,6 +46,9 @@ final class ConnectionTestingViewModel: ObservableObject {
     }
 
     var isURLEmpty: Bool { trimmedURL.isEmpty }
+
+    /// `validateConnection` is offered on iOS, iPadOS and macOS only.
+    var isValidationOffered: Bool { validateConnection.isOffered }
 
     func runConnectionTest() {
         guard session.isConfigured else {
@@ -68,21 +73,22 @@ final class ConnectionTestingViewModel: ObservableObject {
         }
     }
 
-    func runFetchCertificate() {
+    func runValidateConnection() {
+        guard isValidationOffered else { return }
         guard !isURLEmpty else {
-            logRepository.append("Fetch certificate failed: No URL provided", level: .warning)
+            logRepository.append("Connection validation failed: No URL provided", level: .warning)
             return
         }
         guard let url = URL(string: trimmedURL), let host = url.host else {
-            logRepository.append("Fetch certificate failed: Invalid URL format", level: .error)
+            logRepository.append("Connection validation failed: Invalid URL format", level: .error)
             return
         }
         let port = url.port ?? 443
 
         Task { @MainActor in
             isTesting = true
-            statusMessage = "Fetching certificate..."
-            await fetchCertificate(host: host, port: port)
+            statusMessage = "Validating the connection..."
+            validationOutcome = await validateConnection(host: host, port: port)
             isTesting = false
             statusMessage = session.isConfigured ? "TrustPin configured" : "TrustPin not configured"
         }

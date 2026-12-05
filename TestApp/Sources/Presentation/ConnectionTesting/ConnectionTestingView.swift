@@ -37,15 +37,24 @@ struct ConnectionTestingView: View {
             }
             .disabled(!viewModel.isConfigured || viewModel.isTesting || viewModel.isURLEmpty)
 
-            Button(action: viewModel.runFetchCertificate) {
-                Text("Fetch Certificate")
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(viewModel.isURLEmpty ? Color.gray : Color.accentColor)
-                    .foregroundColor(.white)
-                    .cornerRadius(8)
+            if viewModel.isValidationOffered {
+                Button(action: viewModel.runValidateConnection) {
+                    Text("Validate Connection")
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(viewModel.isURLEmpty ? Color.gray : Color.accentColor)
+                        .foregroundColor(.white)
+                        .cornerRadius(8)
+                }
+                .disabled(viewModel.isTesting || viewModel.isURLEmpty)
+
+                if let outcome = viewModel.validationOutcome {
+                    Text(outcome)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            .disabled(viewModel.isTesting || viewModel.isURLEmpty)
 
             Button(action: viewModel.clearLog) {
                 Text("Clear Log")

@@ -14,11 +14,18 @@ import TrustPinKit
 /// ]))
 /// ```
 ///
-/// The evaluator performs the same sequence as the SDK's own
-/// `URLSessionDelegate`: OS chain evaluation with an SSL policy bound to the
-/// host, then leaf-certificate pin verification through
-/// ``TrustPinKit/TrustPin/verify(domain:certificate:timeout:)``. It is built
-/// exclusively on public SDK API — this module contains no SDK internals.
+/// The evaluator verifies the connection's trust object through
+/// `TrustPin.verify(domain:serverTrust:timeout:)`, the
+/// verification the SDK's own `URLSessionDelegate` applies: the server must be
+/// trusted by the system, its certificate must be valid for the host, and it
+/// must satisfy the pinning policy of the domain. The trust object's anchors
+/// decide platform trust. The SDK evaluates the trust object at the current
+/// time with the policies already set on it and a hostname policy for the
+/// host added: every policy set on it must pass as well. Trust exceptions or
+/// an evaluation date set on it are not used. The evaluation may change the
+/// evaluation policies, trust exceptions and evaluation date of the trust
+/// object; do not use it while the evaluation runs or after it times out. It
+/// is built exclusively on public SDK API — this module contains no SDK internals.
 ///
 /// ## Blocking behavior
 ///
@@ -26,7 +33,7 @@ import TrustPinKit
 /// its calling thread (Alamofire's session delegate queue — never the Swift
 /// cooperative pool) while the async verification runs. The wait is bounded
 /// by the bridge itself: it parks for at most the SDK's clamped timeout plus
-/// a small grace period, then throws ``TrustPinKit/TrustPinErrors/timeout`` —
+/// a small grace period, then throws `TrustPinErrors.timeout` —
 /// so even a regression in the SDK's own timeout path can never wedge the
 /// session delegate queue.
 ///
@@ -45,7 +52,7 @@ import TrustPinKit
 /// loads) so cleartext traffic cannot bypass pinning.
 public struct TrustPinServerTrustEvaluating: ServerTrustEvaluating {
 
-    /// The SDK's documented `verify(timeout:)` clamp bounds. The bridge's
+    /// The SDK's documented `verify(domain:serverTrust:timeout:)` clamp bounds. The bridge's
     /// fail-safe deadline must never undercut the SDK's own timeout, or a
     /// caller-supplied sub-minimum timeout (clamped *up* by the SDK) would
     /// make the bridge give up before `verify` resolves.
@@ -64,7 +71,7 @@ public struct TrustPinServerTrustEvaluating: ServerTrustEvaluating {
     ///
     /// - Parameters:
     ///   - instance: The pinning context to verify against. Defaults to
-    ///     ``TrustPinKit/TrustPin/default``.
+    ///     `TrustPin.default`.
     ///   - timeout: Upper bound, in seconds, for one evaluation (clamped into
     ///     the SDK's documented timeout range). Defaults to 30.
     public init(instance: TrustPin = .default, timeout: TimeInterval = 30) {
@@ -72,43 +79,32 @@ public struct TrustPinServerTrustEvaluating: ServerTrustEvaluating {
         self.timeout = timeout
     }
 
+    /// Verifies `trust` for `host` with the pinning of the evaluator's
+    /// instance.
+    ///
+    /// - Throws: the errors of `TrustPin.verify(domain:serverTrust:timeout:)`.
     public func evaluate(_ trust: SecTrust, forHost host: String) throws {
-        // 1. OS chain evaluation, hostname-bound — the same coverage the
-        //    SDK's own URLSession delegate applies before pinning.
-        let policy = SecPolicyCreateSSL(true, host as CFString)
-        guard SecTrustSetPolicies(trust, policy) == errSecSuccess else {
-            throw TrustPinErrors.invalidServerCert
-        }
-        var evaluationError: CFError?
-        guard SecTrustEvaluateWithError(trust, &evaluationError) else {
-            throw TrustPinErrors.invalidServerCert
-        }
-
-        // 2. Leaf certificate → PEM.
-        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = chain.first else {
-            throw TrustPinErrors.invalidServerCert
-        }
-        let der = SecCertificateCopyData(leaf) as Data
-        let pem = "-----BEGIN CERTIFICATE-----\n"
-            + der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
-            + "\n-----END CERTIFICATE-----"
-
-        // 3. Bridge the synchronous evaluator onto the async verify API.
-        //    The verification runs in its own task; this (Alamofire delegate
-        //    queue) thread parks on the semaphore. `verify(timeout:)` always
-        //    resolves within its clamped timeout, so the bounded wait below
-        //    is a fail-safe, not the primary timeout: it protects the
-        //    delegate queue from wedging if the SDK's async timeout path
-        //    ever regresses. A late signal on the abandoned semaphore is
-        //    harmless (the task keeps it alive until after signaling).
+        // The one verification of the SDK, through its public live-verification
+        // method (spec 024, R-024-21; normative 08, rule 6.3.1): platform trust,
+        // the hostname, then the pins, on the trust object of this connection.
+        // The adapter adds no step of its own.
+        //
+        // Bridge the synchronous evaluator onto the async API. The
+        // verification runs in its own task; this (Alamofire delegate queue)
+        // thread parks on the semaphore. `verify(timeout:)` always resolves
+        // within its clamped timeout, so the bounded wait below is a
+        // fail-safe, not the primary timeout: it protects the delegate queue
+        // from wedging if the SDK's async timeout path ever regresses. A late
+        // signal on the abandoned semaphore is harmless (the task keeps it
+        // alive until after signaling).
         let outcome = OutcomeBox()
         let semaphore = DispatchSemaphore(value: 0)
         let instance = self.instance
         let timeout = self.timeout
+        let serverTrust = TrustBox(trust)
         Task.detached {
             do {
-                try await instance.verify(domain: host, certificate: pem, timeout: timeout)
+                try await instance.verify(domain: host, serverTrust: serverTrust.value, timeout: timeout)
                 outcome.set(nil)
             } catch {
                 outcome.set(error)
@@ -144,4 +140,11 @@ private final class OutcomeBox: @unchecked Sendable {
         defer { lock.unlock() }
         return error
     }
+}
+
+/// The connection's trust object, handed to the verification task. The
+/// evaluator does not touch it while the task runs.
+private final class TrustBox: @unchecked Sendable {
+    let value: SecTrust
+    init(_ value: SecTrust) { self.value = value }
 }

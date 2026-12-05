@@ -30,9 +30,8 @@ internal enum LogRedaction {
     }
 
     /// Counts characters and lines so PEM bodies never appear verbatim in logs.
-    /// Integrators who need the raw PEM should consume `CertificateInfo` from
-    /// the use case directly and present it in a dedicated copy-friendly UI —
-    /// the application log is not the right surface for cryptographic material.
+    /// The application log is not the right surface for cryptographic
+    /// material.
     internal static func pemSummary(_ pem: String) -> String {
         let lines = pem.split(whereSeparator: \.isNewline).count
         return "<PEM, \(pem.count) chars, \(lines) lines>"

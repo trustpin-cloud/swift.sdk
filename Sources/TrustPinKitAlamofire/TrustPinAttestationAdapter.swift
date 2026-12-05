@@ -15,7 +15,7 @@ import TrustPinKit
 /// )
 /// ```
 ///
-/// The adapter asks ``TrustPinKit/TrustPin/attestationHeaders(for:)`` for the
+/// The adapter asks `TrustPin.attestationHeaders(for:)` for the
 /// headers to add and never replaces a header the request already carries.
 /// Like ``TrustPinServerTrustEvaluating``, it is built exclusively on public
 /// SDK API.
@@ -26,7 +26,7 @@ public struct TrustPinAttestationAdapter: RequestAdapter {
     /// Creates an adapter bound to a TrustPin instance.
     ///
     /// - Parameter instance: The instance whose attestation provider supplies
-    ///   the headers. Defaults to ``TrustPinKit/TrustPin/default``.
+    ///   the headers. Defaults to `TrustPin.default`.
     public init(instance: TrustPin = .default) {
         self.instance = instance
     }
