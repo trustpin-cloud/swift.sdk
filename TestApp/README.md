@@ -52,7 +52,7 @@ project's values, or enter them on the Configuration card:
 
 | Key | Purpose |
 | --- | --- |
-| `OrganizationId`, `ProjectId`, `PublicKey`, `Mode` | certificate pinning (`TrustPin.setup(.fromPlist())`) |
+| `OrganizationId`, `ProjectId`, `PublicKeys` (member `es512`), `Mode` | certificate pinning (`TrustPin.setup(.fromPlist())`) |
 | `AttestVerifierURL`, `AttestedHosts` | app attestation (`TrustPinAttest.setup(.fromPlist())`); the verifier host must be one of your pinned domains |
 
 The attestation card needs an App ID with the App Attest capability (the

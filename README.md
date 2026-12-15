@@ -41,6 +41,7 @@
 - [Monitoring Pin Validation](#-monitoring-pin-validation)
 - [Best Practices](#-best-practices)
 - [Limits](#-limits)
+- [Migrating to 9.0.0](#-migrating-to-900)
 - [Migrating to 8.0.0](#-migrating-to-800)
 - [API Reference](#-api-reference)
 - [Troubleshooting](#-troubleshooting)
@@ -59,13 +60,15 @@
 | Mac Catalyst | 15.0+           |
 | visionOS     | 2.0+            |
 
-Built with Swift 6 (strict concurrency); the public API is async/await throughout.
+Requires Xcode 27.2 or later (Swift 6.4.2 or later). Built with Swift 6 (strict concurrency); the public API is async/await throughout.
 
 ---
 
 ## 📦 Installation
 
-### Swift Package Manager (recommended)
+### Swift Package Manager
+
+TrustPin is distributed through Swift Package Manager.
 
 In Xcode: **File → Add Package Dependencies**, then enter:
 
@@ -73,7 +76,7 @@ In Xcode: **File → Add Package Dependencies**, then enter:
 https://github.com/trustpin-cloud/swift.sdk
 ```
 
-Select version `8.0.0` or later.
+Select version `9.0.0` or later.
 
 The package vends three products:
 
@@ -87,7 +90,7 @@ The package vends three products:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/trustpin-cloud/swift.sdk", from: "8.0.0")
+    .package(url: "https://github.com/trustpin-cloud/swift.sdk", from: "9.0.0")
 ],
 targets: [
     .target(
@@ -108,21 +111,6 @@ To add app attestation, also add the `TrustPinAttestKit` product (it brings
 .product(name: "TrustPinAttestKit", package: "swift.sdk")
 ```
 
-### CocoaPods
-
-```ruby
-pod 'TrustPinKit'
-# Optional, for app attestation (depends on TrustPinKit at the same version):
-pod 'TrustPinAttestKit'
-```
-
-```bash
-pod install
-```
-
-> The `TrustPinKitAlamofire` adapter is distributed via Swift Package Manager
-> only.
-
 ---
 
 ## 🔧 Quick Setup
@@ -133,11 +121,13 @@ import TrustPinKit
 let config = TrustPinConfiguration(
     organizationId: "your-org-id",
     projectId:      "your-project-id",
-    publicKey:      "your-base64-public-key",
+    publicKeys:     ["es512": "your-base64-es512-public-key"],
     mode:           .strict
 )
 try await TrustPin.setup(config)
 ```
+
+`publicKeys`: The project's public keys, by algorithm name. TrustPin 9 needs the member `es512`: the ES512 public key of the project, in the base64 form that the TrustPin dashboard shows. Members with other names are ignored. An app built with TrustPin 9 receives its configuration after the project publishes for SDK 9 in the TrustPin dashboard.
 
 > 💡 Find your credentials in the [TrustPin Dashboard](https://app.trustpin.cloud).
 >
@@ -185,10 +175,13 @@ Add `TrustPin-Info.plist` to your target's **Copy Bundle Resources** with these 
 | ------------------ | -------- | ------ | ----- |
 | `OrganizationId`   | ✅        | String | Non-empty |
 | `ProjectId`        | ✅        | String | Non-empty |
-| `PublicKey`        | ✅        | String | Base64 |
+| `PublicKeys`       | ✅        | Dictionary | Member `es512`: the ES512 public key of the project, Base64. Members with other names are ignored |
+| `PublicKey`        | ❌        | String | The public key that SDK versions before 9 used. Keep it when you update an app that was released with an earlier SDK version |
 | `Mode`             | ❌        | String | `"strict"` (default) or `"permissive"` (lowercase only) |
 | `ConfigurationURL` | ❌        | String | Must be HTTPS and point at a public host; loopback and private addresses are rejected |
 | `EmbeddedConfigurationFile` | ❌ | String | Resource filename of the bundled signed configuration (see [Embedded configuration](#-embedded-configuration)) |
+
+Keep the `PublicKey` entry when you update an app that was released with an earlier SDK version. A new app does not need it.
 
 Unknown top-level keys are ignored, so adding fields ahead of an SDK update is safe.
 The attestation keys `AttestVerifierURL` and `AttestedHosts` live in the same file; see [App attestation](#-app-attestation-trustpinattest).
@@ -211,7 +204,7 @@ try await TrustPin.setup(config)
 ### Notes
 
 - **Returns a value, not a side effect.** Pass the returned `TrustPinConfiguration` to `TrustPin.setup(_:)` (or `TrustPin.instance(id:).setup(_:)` for a named instance).
-- **The plist ships in the app bundle.** It is not a secret — `PublicKey` is the verification key for signed pin payloads, not key material.
+- **The plist ships in the app bundle.** It is not a secret — the keys in `PublicKeys` and `PublicKey` are public keys, not secrets.
 - **All parse failures collapse to `TrustPinErrors.invalidProjectConfig`.** A descriptive reason is written to `stderr` with the `[TrustPin]` prefix.
 - **iOS-only API.** The Android SDK ships an equivalent file-based setup via `trustpin.json` in assets.
 
@@ -226,7 +219,7 @@ let seed = Bundle.main.url(forResource: "trustpin-seed", withExtension: "b64")
 try await TrustPin.setup(TrustPinConfiguration(
     organizationId: "your-org-id",
     projectId:      "your-project-id",
-    publicKey:      "your-base64-public-key",
+    publicKeys:     ["es512": "your-base64-es512-public-key"],
     embeddedConfigurationURL: seed
 ))
 ```
@@ -236,7 +229,7 @@ Or, with `TrustPin-Info.plist`, add `EmbeddedConfigurationFile` with the resourc
 **Requirements**
 
 - **Use it only in apps protected by RASP** (runtime application self-protection) that guards bundled resources against modification. An unprotected app must not ship an embedded configuration.
-- **The file must be the unmodified signed payload** downloaded from the TrustPin dashboard for this project. It is verified against `publicKey` at `setup`; `setup` throws `invalidProjectConfig` if the file is not a bundled resource, cannot be read, or does not verify.
+- **The file must be the unmodified signed payload** downloaded from the TrustPin dashboard for this project. It is verified with the ES512 public key of the project at `setup`; `setup` throws `invalidProjectConfig` if the file is not a bundled resource, cannot be read, or does not verify.
 - **Regenerate it in your CI pipeline on every release**, so it is never older than the app that ships it. Pins expire on their own schedule — an embedded configuration whose pins have all expired is equivalent to having no fallback.
 
 **Behaviour**
@@ -245,7 +238,7 @@ Or, with `TrustPin-Info.plist`, add `EmbeddedConfigurationFile` with the resourc
 - It is subject to the same integrity checks as any other configuration: a device that has already trusted a newer configuration will not accept an older embedded one.
 - The Android SDK exposes the equivalent option; the file format is identical.
 
-**Trying it with the sample app.** `Sample/TestApp` ships an empty `TrustPin-Seed.b64` resource and passes it to the SDK whenever it has content. Paste the signed payload for your project into that file, put the device in airplane mode, launch the app fresh (or reinstall so no earlier configuration is retained) and tap *Setup* — the log shows the configuration being served from the embedded file, and pinned requests to your domains still verify.
+**Trying it with the sample app.** `Sample/TestApp` ships an empty `TrustPin-Seed.b64` resource and passes it to the SDK whenever it has content. Paste the signed payload for your project, the file for SDK 9, into that file, put the device in airplane mode, launch the app fresh (or reinstall so no earlier configuration is retained) and tap *Setup* — the log shows the configuration being served from the embedded file, and pinned requests to your domains still verify.
 
 ---
 
@@ -411,16 +404,19 @@ Attestation headers never follow a redirect unchecked: on a redirect, the
 URLProtocol, TrustPin's session delegates and the Alamofire redirect handler
 remove them and ask the provider again for the new destination. A provider
 declares the headers it owns in `headerNames`; a header it returns without
-declaring it is ignored. If your session uses neither
-TrustPin's delegate nor the URLProtocol, do the same in your own redirect
-callback:
+declaring it is ignored. An HTTPS redirect to the same host and port keeps the
+`Authorization` header, and the attestation header for the new request takes it
+into account; any other redirect removes it, for that request and the ones
+after it. If your session uses neither TrustPin's delegate nor the
+URLProtocol, do the same in your own redirect callback:
 
 ```swift
 func urlSession(_ session: URLSession, task: URLSessionTask,
                 willPerformHTTPRedirection response: HTTPURLResponse,
                 newRequest: URLRequest,
                 completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-    Task { completionHandler(await TrustPin.redirectedRequest(newRequest)) }
+    let previous = task.currentRequest
+    Task { completionHandler(await TrustPin.redirectedRequest(newRequest, previous: previous)) }
 }
 ```
 For requests sent through your own `URLSession` (a pinning delegate, not the
@@ -526,8 +522,8 @@ the result may be ignored.
 
 `TrustPinAttestKit` proves to your backend that requests come from your genuine
 app on a genuine Apple device, using Apple's App Attest and the verifier you
-run. It ships as a second framework next to `TrustPinKit` (SwiftPM product
-`TrustPinAttestKit`, CocoaPods `TrustPinAttestKit`) and is released at the same
+run. It ships as a second framework next to `TrustPinKit` (Swift Package Manager
+product `TrustPinAttestKit`) and is released at the same
 version. Import `TrustPinAttestKit`; its API lives on the `TrustPinAttest`
 type.
 
@@ -607,7 +603,7 @@ so the next request attests a new one.
 
 ### Verifier compatibility
 
-Each of TrustPinAttestKit 7.1.0 and 8.0.0 requires an attestation verifier at contract version 2
+Each of TrustPinAttestKit 7.1.0 and later requires an attestation verifier at contract version 2
 or later: verifier 1.0.0 or later. With an older verifier the state is
 `failed(.verifierIncompatible, …)` and no header is sent.
 
@@ -686,7 +682,7 @@ A certificate authority policy names, for a domain, the certificate authority wh
 certificates it accepts: either the authority that signed the server's certificate
 (`issuer`) or the root certificate the system's trust evaluation ended at (`root`).
 
-In 8.0.0:
+Since 8.0.0:
 
 | Where the app runs | Certificate authority policies |
 |--------------------|--------------------------------|
@@ -868,9 +864,35 @@ What your app can and cannot rely on:
 
 ---
 
+## 🔁 Migrating to 9.0.0
+
+9.0.0 is a major release.
+
+- TrustPin 9 needs the ES512 public key of your project. Add `PublicKeys` with the
+  member `es512` to `TrustPin-Info.plist`, or pass `publicKeys` in code.
+- An app built with TrustPin 9 receives its configuration after the project publishes
+  for SDK 9 in the TrustPin dashboard.
+- An embedded configuration file, and a file that you serve at your own configuration
+  URL, must be the file for SDK 9.
+- Keep the `PublicKey` entry when you update an app that was released with an earlier
+  SDK version. A new app does not need it.
+- The initializers of `TrustPinConfiguration` that take `publicKey:` without
+  `publicKeys:` are unavailable. Use
+  `init(organizationId:projectId:publicKeys:publicKey:mode:configurationURL:embeddedConfigurationURL:)`.
+  The property `publicKey` is now optional.
+
+---
+
 ## 🔁 Migrating to 8.0.0
 
 8.0.0 is a major release. Each change below says who is affected and what to do.
+
+**Installation**
+
+- TrustPin 8.0.0 and later are installed with Swift Package Manager only (see
+  [Installation](#-installation)); 7.1.0 is the last version published to CocoaPods. An
+  app that used the `TrustPinKit` or `TrustPinAttestKit` pods removes them from its
+  `Podfile` and adds the `swift.sdk` package instead.
 
 **Removed methods**
 
@@ -1005,8 +1027,10 @@ static func TrustPinConfiguration.fromPlist(
 ) throws -> TrustPinConfiguration
 
 // Embedded (last-resort) configuration — see "Embedded configuration" above.
-TrustPinConfiguration(organizationId:projectId:publicKey:mode:configurationURL:
-                      embeddedConfigurationURL: URL?)
+TrustPinConfiguration(organizationId: String, projectId: String,
+                      publicKeys: [String: String], publicKey: String? = nil,
+                      mode: TrustPinMode = .strict, configurationURL: URL? = nil,
+                      embeddedConfigurationURL: URL? = nil)
 
 // ── Readiness gate ────────────────────────────────────────────────────────
 
@@ -1182,9 +1206,9 @@ URLSession.trustPinSession(configuration: URLSessionConfiguration = .default,
 ## 🐛 Troubleshooting
 
 ### Setup fails with `invalidProjectConfig`
-- Verify organization ID, project ID, and public key against the dashboard.
+- Verify organization ID, project ID, and public keys against the dashboard.
 - Check for stray whitespace or newlines in credentials.
-- Ensure the public key is properly base64-encoded.
+- Ensure each public key is properly base64-encoded.
 - Avoid concurrent setup calls — only one `TrustPin.setup()` per app lifecycle.
 - With an embedded configuration: check the device clock (see [Limits](#-limits)).
 

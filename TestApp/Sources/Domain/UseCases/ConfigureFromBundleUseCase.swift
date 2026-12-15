@@ -21,7 +21,7 @@ struct ConfigureFromBundleUseCase: Sendable {
 
             logRepository.append("   Organization ID: \(LogRedaction.identifier(configuration.organizationId))", level: .debug)
             logRepository.append("   Project ID: \(LogRedaction.identifier(configuration.projectId))", level: .debug)
-            logRepository.append("   Public Key: \(LogRedaction.secret(configuration.publicKey))", level: .debug)
+            logRepository.append("   ES512 Public Key: \(LogRedaction.secret(configuration.es512PublicKey))", level: .debug)
             logRepository.append("   Mode: \(configuration.mode == .strict ? "Strict" : "Permissive")", level: .info)
             logRepository.append("✅ TrustPin configured from TrustPin-Info.plist", level: .success)
 

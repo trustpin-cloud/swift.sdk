@@ -14,7 +14,7 @@ struct ConfigurePinningUseCase: Sendable {
         logRepository.append("⚙️ Configuring TrustPin...", level: .info)
         logRepository.append("   Organization ID: \(LogRedaction.identifier(sanitized.organizationId))", level: .debug)
         logRepository.append("   Project ID: \(LogRedaction.identifier(sanitized.projectId))", level: .debug)
-        logRepository.append("   Public Key: \(LogRedaction.secret(sanitized.publicKey))", level: .debug)
+        logRepository.append("   ES512 Public Key: \(LogRedaction.secret(sanitized.es512PublicKey))", level: .debug)
         logRepository.append(
             pinningRepository.embeddedSeedAvailable
                 ? "   Embedded configuration: TrustPin-Seed.b64 (used only if every online source is unreachable)"

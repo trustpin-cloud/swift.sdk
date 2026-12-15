@@ -4,7 +4,7 @@ import Foundation
 final class ConfigurationViewModel: ObservableObject {
     @Published var organizationId: String
     @Published var projectId: String
-    @Published var publicKey: String
+    @Published var es512PublicKey: String
     @Published var mode: PinningMode
     @Published var showModeAlert = false
 
@@ -25,7 +25,7 @@ final class ConfigurationViewModel: ObservableObject {
         // credentials from https://app.trustpin.cloud before tapping "Setup TrustPin".
         self.organizationId = initialConfiguration.organizationId
         self.projectId = initialConfiguration.projectId
-        self.publicKey = initialConfiguration.publicKey
+        self.es512PublicKey = initialConfiguration.es512PublicKey
         self.mode = initialConfiguration.mode
         self.configurePinning = configurePinning
         self.configureFromBundle = configureFromBundle
@@ -36,7 +36,7 @@ final class ConfigurationViewModel: ObservableObject {
         let configuration = PinningConfiguration(
             organizationId: organizationId,
             projectId: projectId,
-            publicKey: publicKey,
+            es512PublicKey: es512PublicKey,
             mode: mode
         )
 
@@ -58,7 +58,7 @@ final class ConfigurationViewModel: ObservableObject {
                 // SDK's live state instead of whatever the user had typed before.
                 organizationId = loaded.organizationId
                 projectId = loaded.projectId
-                publicKey = loaded.publicKey
+                es512PublicKey = loaded.es512PublicKey
                 mode = loaded.mode
                 session.markConfigured()
             } catch {

@@ -20,7 +20,7 @@ final actor TrustPinConfigurationRepository: PinningRepository {
         let sdkConfiguration = TrustPinKit.TrustPinConfiguration(
             organizationId: configuration.organizationId,
             projectId: configuration.projectId,
-            publicKey: configuration.publicKey,
+            publicKeys: ["es512": configuration.es512PublicKey],
             mode: configuration.mode,
             configurationURL: nil,
             embeddedConfigurationURL: Self.embeddedSeedURL()
@@ -39,6 +39,7 @@ final actor TrustPinConfigurationRepository: PinningRepository {
             sdkConfiguration = TrustPinKit.TrustPinConfiguration(
                 organizationId: sdkConfiguration.organizationId,
                 projectId: sdkConfiguration.projectId,
+                publicKeys: sdkConfiguration.publicKeys,
                 publicKey: sdkConfiguration.publicKey,
                 mode: sdkConfiguration.mode,
                 configurationURL: sdkConfiguration.configurationURL,
@@ -50,7 +51,7 @@ final actor TrustPinConfigurationRepository: PinningRepository {
         return PinningConfiguration(
             organizationId: sdkConfiguration.organizationId,
             projectId: sdkConfiguration.projectId,
-            publicKey: sdkConfiguration.publicKey,
+            es512PublicKey: sdkConfiguration.publicKeys["es512"] ?? "",
             mode: sdkConfiguration.mode
         )
     }

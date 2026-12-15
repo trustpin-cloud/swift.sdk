@@ -31,9 +31,9 @@ struct ConfigurationView: View {
             )
 
             ConfigurationField(
-                title: "Public Key",
-                placeholder: "Enter your base64 public key",
-                text: $viewModel.publicKey,
+                title: "ES512 Public Key",
+                placeholder: "Enter your base64 ES512 public key",
+                text: $viewModel.es512PublicKey,
                 isMultiline: true,
                 isEnabled: !session.isConfigured
             )

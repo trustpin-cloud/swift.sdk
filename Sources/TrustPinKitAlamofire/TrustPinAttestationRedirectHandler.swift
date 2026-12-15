@@ -4,7 +4,9 @@ import TrustPinKit
 
 /// An Alamofire redirect handler that removes a TrustPin instance's
 /// attestation headers from a redirected request and adds the ones supplied
-/// for the new destination, so they never follow a redirect unchecked.
+/// for the new destination, so they never follow a redirect unchecked. The
+/// `Authorization` header is kept on a redirect to the same HTTPS host and
+/// port, and removed on any other redirect.
 /// Install it next to ``TrustPinAttestationAdapter``:
 ///
 /// ```swift
@@ -18,7 +20,7 @@ import TrustPinKit
 /// ```
 ///
 /// Built exclusively on public SDK API
-/// (`TrustPin.redirectedRequest(_:)`).
+/// (`TrustPin.redirectedRequest(_:previous:)`).
 public struct TrustPinAttestationRedirectHandler: RedirectHandler {
 
     private let instance: TrustPin
@@ -39,7 +41,9 @@ public struct TrustPinAttestationRedirectHandler: RedirectHandler {
     ) {
         let instance = self.instance
         let reply = Completion(completion)
-        Task { reply.call(await instance.redirectedRequest(request)) }
+        // The request sent for the redirecting response (spec 034, R-034-6).
+        let previous = task.currentRequest
+        Task { reply.call(await instance.redirectedRequest(request, previous: previous)) }
     }
 
     /// Carries Alamofire's non-`@Sendable` completion into the task.
