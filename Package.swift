@@ -33,8 +33,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "TrustPinKit",
-            url: "https://github.com/trustpin-cloud/swift.sdk/releases/download/9.0.0/TrustPinKit-9.0.0.xcframework.zip",
-            checksum: "e61e0d8cb06fca22ad20151e06c2cc0bae35f6d8e470c25e3a4eb4a55ca94a22"
+            url: "https://github.com/trustpin-cloud/swift.sdk/releases/download/9.1.0/TrustPinKit-9.1.0.xcframework.zip",
+            checksum: "c6da19a388b43563412ae08a3c7f601e0bd9686c859f32864113f1359bdff3f2"
         ),
         .target(
             name: "TrustPinKitAlamofire",
@@ -46,8 +46,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "TrustPinAttestKit",
-            url: "https://github.com/trustpin-cloud/swift.sdk/releases/download/9.0.0/TrustPinAttestKit-9.0.0.xcframework.zip",
-            checksum: "820438ce292a55e8170ea7c6ef2863b50ba6b9f854246857ccb2acb781db5883"
+            url: "https://github.com/trustpin-cloud/swift.sdk/releases/download/9.1.0/TrustPinAttestKit-9.1.0.xcframework.zip",
+            checksum: "706c39f9e7f9b5b16e89b02cd7bb526c89062cbcd86c851c21d663a448d30761"
         )
     ]
 )

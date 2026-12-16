@@ -76,7 +76,7 @@ In Xcode: **File → Add Package Dependencies**, then enter:
 https://github.com/trustpin-cloud/swift.sdk
 ```
 
-Select version `9.0.0` or later.
+Select version `9.1.0` or later.
 
 The package vends three products:
 
@@ -90,7 +90,7 @@ The package vends three products:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/trustpin-cloud/swift.sdk", from: "9.0.0")
+    .package(url: "https://github.com/trustpin-cloud/swift.sdk", from: "9.1.0")
 ],
 targets: [
     .target(
@@ -605,7 +605,7 @@ so the next request attests a new one.
 
 Each of TrustPinAttestKit 7.1.0 and later requires an attestation verifier at contract version 2
 or later: verifier 1.0.0 or later. With an older verifier the state is
-`failed(.verifierIncompatible, …)` and no header is sent.
+`failed(.verifierIncompatible, …)` and no header is sent. Verifier 2.0.0 is the current release.
 
 ### Sensitive operations
 
@@ -798,7 +798,9 @@ final class SecurityMonitor: TrustPinValidationListener {
                              error: TrustPinErrors, presentedCertificate: Data) {
         // Fires for definitive verdicts: .pinsMismatch, .allPinsExpired,
         // .domainNotRegistered, and for .platformTrustFailed (the server is not
-        // trusted by the system or not valid for the domain; not a pin verdict).
+        // trusted by the system or not valid for the domain; not a pin verdict),
+        // and for .invalidServerCert when a domain without a leaf pin is refused
+        // because its certificate-authority policy could not be checked.
         // `presentedCertificate` is the DER-encoded leaf as received from the
         // network — treat it as untrusted input.
     }
